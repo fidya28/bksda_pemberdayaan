@@ -6,6 +6,7 @@
     "keywords": ["laravel", "framework"],
     "license": "MIT",
     "require": {
+        "ext-zip": "*",
         "php": "^8.3",
         "laravel/framework": "^13.17",
         "laravel/tinker": "^3.0"

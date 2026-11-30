@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Request;
 use RuntimeException;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 use XMLWriter;
@@ -42,7 +42,7 @@ class KelompokExportController extends Controller
         'kelompoks.jenis_usaha',
     ];
 
-    public function export(Request $request, string $format): BinaryFileResponse|StreamedResponse
+    public function export(Request $request, string $format): Response
     {
         $validated = $request->validate([
             'search' => 'nullable|string|max:255',
@@ -122,8 +122,16 @@ class KelompokExportController extends Controller
         }
     }
 
-    private function xlsxResponse(Builder $groups): BinaryFileResponse
+    private function xlsxResponse(Builder $groups): Response
     {
+        if (! class_exists(ZipArchive::class)) {
+            return response(
+                'Ekspor Excel tidak tersedia sementara karena ekstensi PHP ZIP belum terpasang.',
+                503,
+                ['Content-Type' => 'text/plain; charset=UTF-8'],
+            );
+        }
+
         $path = tempnam(sys_get_temp_dir(), 'kelompok-binaan-');
         if ($path === false) {
             throw new RuntimeException('Tidak dapat membuat berkas sementara untuk ekspor Excel.');
