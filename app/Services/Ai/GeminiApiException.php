@@ -12,6 +12,7 @@ class GeminiApiException extends RuntimeException
         public readonly int $statusCode = 503,
         ?Throwable $previous = null,
         public readonly ?int $providerHttpStatus = null,
+        public readonly ?string $providerStatus = null,
     ) {
         parent::__construct($message, 0, $previous);
     }

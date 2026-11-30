@@ -5,7 +5,7 @@
         ['map-pin', $jumlahDesaPenyangga, 'Desa Penyangga', 'relasi desa-kawasan bernama'],
         ['mountain-sun', 18, 'Unit kawasan konservasi', 'dikelola Balai KSDA Sulawesi Tengah'],
         ['layer-group', 4, 'Jenis kawasan', 'Cagar Alam, Suaka Margasatwa, Taman Buru, Taman Wisata Alam'],
-        ['wand-magic-sparkles', 6, 'Fitur utama', 'tersedia dalam satu aplikasi'],
+        ['wand-magic-sparkles', 7, 'Fitur utama', 'tersedia dalam satu aplikasi'],
     ];
 @endphp
 

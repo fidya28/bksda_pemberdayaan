@@ -211,6 +211,34 @@ class KelompokExportTest extends TestCase
         $this->assertStringNotContainsString('Kelompok Excel Lain', $sheet);
     }
 
+    public function test_admin_can_download_all_groups_as_an_excel_workbook(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $kawasan = Kawasan::create(['nama_kawasan' => 'CA Morowali']);
+        $desa = Desa::create(['kawasan_id' => $kawasan->id, 'nama_desa' => 'Desa Excel']);
+        $this->createGroup($kawasan, $desa, 'Kelompok Excel Pertama');
+        $this->createGroup($kawasan, $desa, 'Kelompok Excel Kedua');
+
+        $response = $this->actingAs($admin)
+            ->get(route('kelompok.export', ['format' => 'xlsx']));
+
+        $response->assertDownload('kelompok-binaan.xlsx');
+        $workbook = $response->streamedContent();
+        $path = tempnam(sys_get_temp_dir(), 'kelompok-export-test-');
+        $this->assertNotFalse($path);
+        file_put_contents($path, $workbook);
+
+        $archive = new ZipArchive;
+        $this->assertTrue($archive->open($path) === true);
+        $sheet = $archive->getFromName('xl/worksheets/sheet1.xml');
+        $archive->close();
+        unlink($path);
+
+        $this->assertIsString($sheet);
+        $this->assertStringContainsString('Kelompok Excel Pertama', $sheet);
+        $this->assertStringContainsString('Kelompok Excel Kedua', $sheet);
+    }
+
     public function test_group_exports_are_only_available_to_admins(): void
     {
         $this->get(route('kelompok.export', ['format' => 'csv']))

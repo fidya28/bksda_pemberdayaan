@@ -129,10 +129,19 @@ class KelompokExportController extends Controller
             throw new RuntimeException('Tidak dapat membuat berkas sementara untuk ekspor Excel.');
         }
 
+        $worksheetPath = tempnam(sys_get_temp_dir(), 'kelompok-sheet-');
+        if ($worksheetPath === false) {
+            unlink($path);
+
+            throw new RuntimeException('Tidak dapat membuat lembar kerja sementara untuk ekspor Excel.');
+        }
+
         $archive = new ZipArchive;
         $isOpen = false;
 
         try {
+            $this->writeWorksheet($groups, $worksheetPath);
+
             if ($archive->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
                 throw new RuntimeException('Tidak dapat membuat berkas Excel.');
             }
@@ -144,13 +153,16 @@ class KelompokExportController extends Controller
                 'xl/workbook.xml' => $this->workbookXml(),
                 'xl/_rels/workbook.xml.rels' => $this->workbookRelationshipsXml(),
                 'xl/styles.xml' => $this->stylesXml(),
-                'xl/worksheets/sheet1.xml' => $this->worksheetXml($groups),
             ];
 
             foreach ($files as $name => $contents) {
                 if (! $archive->addFromString($name, $contents)) {
                     throw new RuntimeException("Gagal menulis bagian {$name} pada berkas Excel.");
                 }
+            }
+
+            if (! $archive->addFile($worksheetPath, 'xl/worksheets/sheet1.xml')) {
+                throw new RuntimeException('Gagal menulis lembar kerja pada berkas Excel.');
             }
 
             if (! $archive->close()) {
@@ -163,19 +175,24 @@ class KelompokExportController extends Controller
                 $archive->close();
             }
             unlink($path);
+            unlink($worksheetPath);
 
             throw $exception;
         }
+
+        unlink($worksheetPath);
 
         return response()->download($path, 'kelompok-binaan.xlsx', [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ])->deleteFileAfterSend(true);
     }
 
-    private function worksheetXml(Builder $groups): string
+    private function writeWorksheet(Builder $groups, string $path): void
     {
         $xml = new XMLWriter;
-        $xml->openMemory();
+        if (! $xml->openUri($path)) {
+            throw new RuntimeException('Tidak dapat menulis lembar kerja sementara untuk ekspor Excel.');
+        }
         $xml->startDocument('1.0', 'UTF-8');
         $xml->startElement('worksheet');
         $xml->writeAttribute('xmlns', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
@@ -233,8 +250,7 @@ class KelompokExportController extends Controller
         $xml->endElement();
         $xml->endElement();
         $xml->endDocument();
-
-        return $xml->outputMemory();
+        $xml->flush();
     }
 
     /**

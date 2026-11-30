@@ -70,5 +70,24 @@
                 </div>
             </x-slot>
         </x-bento-card>
+
+        <x-bento-card icon="robot" title="AI Assistant BKDSA" class="bento-ai md:col-span-6" :delay="200">
+            Ajukan pertanyaan dan dapatkan insight serta rekomendasi berdasarkan ringkasan data pemberdayaan.
+            <x-slot name="visual">
+                <div class="grid w-full gap-3 sm:grid-cols-2">
+                    <div class="rounded-2xl border border-emerald-100 bg-white/75 p-4 shadow-sm">
+                        <p class="text-xs font-bold uppercase tracking-wide text-emerald-700">Pertanyaan</p>
+                        <p class="mt-2 text-sm font-semibold text-ink-700">Bagaimana perkembangan kelompok binaan?</p>
+                    </div>
+                    <div class="rounded-2xl border border-teal-100 bg-gradient-to-br from-emerald-100/80 to-teal-100/80 p-4">
+                        <div class="flex items-center gap-2 text-emerald-700">
+                            <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>
+                            <p class="text-xs font-bold uppercase tracking-wide">Insight AI</p>
+                        </div>
+                        <p class="mt-2 text-sm text-ink-700">Ringkasan dan rekomendasi berbasis data pemberdayaan.</p>
+                    </div>
+                </div>
+            </x-slot>
+        </x-bento-card>
     </div>
 </x-landing-section>

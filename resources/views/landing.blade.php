@@ -3,7 +3,6 @@
         ['hero', 'Hero'],
         ['informasi', 'Informasi'],
         ['fitur', 'Fitur'],
-        ['tim', 'Tim'],
         ['kontak', 'Kontak'],
     ];
 @endphp
@@ -53,7 +52,6 @@
                 @include('landing.statistik')
                 @include('landing.informasi')
                 @include('landing.fitur')
-                @include('landing.tim')
                 @include('landing.kontak')
             </main>
 

@@ -44,7 +44,7 @@ class AiService
     public function generateJson(string $systemInstruction, array $contents): array
     {
         if ($this->primaryProvider() === 'gemini') {
-            return $this->gemini->generateJson($systemInstruction, $contents);
+            return $this->gemini->generateJson($systemInstruction, $contents, allowFallback: true);
         }
 
         try {

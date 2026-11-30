@@ -147,6 +147,7 @@ class AnalyticsService
     {
         $metrics = $this->metrics($filters);
         $records = [];
+        $recordsTruncated = false;
 
         if (in_array($type, ['groups', 'monev', 'needs', 'aid'], true)) {
             $query = $this->query($filters)
@@ -195,13 +196,14 @@ class AnalyticsService
                     ? ['catatan_monev' => $sanitizer->redactContactDetails($kelompok->catatan_kebutuhan_hasil_monev)]
                     : []),
             ])->all();
+            $recordsTruncated = $rows->count() > 30;
         }
 
         return [
             'summary' => $metrics['summary'],
             'charts' => $metrics['charts'],
             'records' => $records,
-            'records_truncated' => $rows->count() > 30,
+            'records_truncated' => $recordsTruncated,
             'monev_record_count' => $metrics['summary']['monev_records'],
         ];
     }

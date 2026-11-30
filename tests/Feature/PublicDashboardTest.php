@@ -20,6 +20,10 @@ class PublicDashboardTest extends TestCase
             ->assertOk()
             ->assertSee('Lihat Visualisasi')
             ->assertSee('Masuk Admin')
+            ->assertSee('AI Assistant BKDSA')
+            ->assertSee('data-count="7">7</p>', false)
+            ->assertDontSee('Tim pengembang')
+            ->assertDontSee('href="#tim"', false)
             ->assertSee('href="'.route('login').'"', false)
             ->assertDontSee('/register', false);
     }

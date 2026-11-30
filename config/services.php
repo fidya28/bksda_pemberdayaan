@@ -49,8 +49,8 @@ return [
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),
         'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
-        'model' => env('GEMINI_MODEL', 'gemini-2.5-flash'),
-        'fallback_model' => env('GEMINI_FALLBACK_MODEL', 'gemini-2.5-flash-lite'),
+        'model' => env('GEMINI_MODEL', 'gemini-3.8-flash'),
+        'fallback_model' => env('GEMINI_FALLBACK_MODEL', 'gemini-3.5-flash-lite'),
         'connect_timeout' => (int) env('GEMINI_CONNECT_TIMEOUT', 5),
         'timeout' => (int) env('GEMINI_TIMEOUT', 30),
         'total_timeout' => (int) env('GEMINI_TOTAL_TIMEOUT', 90),

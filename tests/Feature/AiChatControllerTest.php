@@ -330,19 +330,17 @@ class AiChatControllerTest extends TestCase
         config()->set('services.gemini.max_attempts', 1);
         config()->set('services.gemini.fallback_model', 'gemini-2.5-flash');
         $attempts = 0;
-        Http::fake([
-            'https://generativelanguage.googleapis.com/v1beta/models/*:generateContent' => function () use (&$attempts) {
-                $attempts++;
+        Http::fake(function () use (&$attempts) {
+            $attempts++;
 
-                return $attempts === 1
-                    ? Http::response(['error' => ['code' => 503, 'status' => 'UNAVAILABLE']], 503)
-                    : Http::response([
-                        'candidates' => [[
-                            'content' => ['parts' => [['text' => 'Terdapat 1 kelompok binaan.']]],
-                        ]],
-                    ]);
-            },
-        ]);
+            return $attempts <= 2
+                ? Http::response(['error' => ['code' => 503, 'status' => 'UNAVAILABLE']], 503)
+                : Http::response([
+                    'candidates' => [[
+                        'content' => ['parts' => [['text' => 'Terdapat 1 kelompok binaan.']]],
+                    ]],
+                ]);
+        });
 
         $admin = User::factory()->create(['role' => 'admin']);
         $conversation = AiConversation::factory()->for($admin)->create();
@@ -368,7 +366,7 @@ class AiChatControllerTest extends TestCase
             ->assertJsonPath('message.content', 'Terdapat 1 kelompok binaan.');
 
         $this->assertDatabaseCount('ai_messages', 2);
-        $this->assertCount(2, Http::recorded());
+        $this->assertCount(3, Http::recorded());
 
         $this->postJson(route('ai.chat.messages.store', $conversation), [
             ...$payload,

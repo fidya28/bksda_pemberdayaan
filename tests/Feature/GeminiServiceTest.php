@@ -61,6 +61,71 @@ class GeminiServiceTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_blank_model_configuration_uses_the_builtin_gemini_model(): void
+    {
+        Http::preventStrayRequests();
+        config()->set('services.gemini.api_key', 'test-api-key');
+        config()->set('services.gemini.model', '');
+        config()->set('services.gemini.fallback_model', '');
+        Http::fake([
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => 'Jawaban model default.']]],
+                ]],
+            ]),
+        ]);
+
+        $answer = app(GeminiService::class)->generateText(
+            'Instruksi.',
+            [['role' => 'user', 'parts' => [['text' => 'Uji']]]],
+            allowFallback: true,
+        );
+
+        $this->assertSame('Jawaban model default.', $answer);
+        $this->assertCount(1, Http::recorded());
+        Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/models/gemini-3.8-flash:generateContent'));
+    }
+
+    public function test_not_found_models_fall_through_to_valid_builtin_models(): void
+    {
+        Http::preventStrayRequests();
+        config()->set('services.gemini.api_key', 'test-api-key');
+        config()->set('services.gemini.model', 'gemini-invalid-primary');
+        config()->set('services.gemini.fallback_model', 'gemini-invalid-fallback');
+        Http::fake(function (Request $request) {
+            if (str_contains($request->url(), '/models/gemini-invalid-primary:generateContent')) {
+                return Http::response(['error' => ['code' => 400, 'status' => 'NOT_FOUND']], 400);
+            }
+
+            if (str_contains($request->url(), '/models/gemini-invalid-fallback:generateContent')) {
+                return Http::response(['error' => ['code' => 404, 'status' => 'NOT_FOUND']], 404);
+            }
+
+            if (str_contains($request->url(), '/models/gemini-3.8-flash:generateContent')) {
+                return Http::response(['error' => ['code' => 404, 'status' => 'NOT_FOUND']], 404);
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => 'Jawaban model cadangan.']]],
+                ]],
+            ]);
+        });
+
+        $answer = app(GeminiService::class)->generateText(
+            'Instruksi.',
+            [['role' => 'user', 'parts' => [['text' => 'Uji']]]],
+            allowFallback: true,
+        );
+
+        $this->assertSame('Jawaban model cadangan.', $answer);
+        $this->assertCount(4, Http::recorded());
+        $this->assertStringContainsString('/models/gemini-invalid-primary:generateContent', Http::recorded()[0][0]->url());
+        $this->assertStringContainsString('/models/gemini-invalid-fallback:generateContent', Http::recorded()[1][0]->url());
+        $this->assertStringContainsString('/models/gemini-3.8-flash:generateContent', Http::recorded()[2][0]->url());
+        $this->assertStringContainsString('/models/gemini-3.6-flash:generateContent', Http::recorded()[3][0]->url());
+    }
+
     public function test_gemini_rate_limit_is_reported_as_a_rate_limit_error(): void
     {
         Http::preventStrayRequests();
@@ -104,7 +169,7 @@ class GeminiServiceTest extends TestCase
             $this->fail('Expected both models to report rate limiting.');
         } catch (GeminiApiException $exception) {
             $this->assertSame(429, $exception->statusCode);
-            $this->assertStringContainsString('model utama dan cadangan', $exception->getMessage());
+            $this->assertStringContainsString('Batas penggunaan Gemini tercapai', $exception->getMessage());
         }
 
         $this->assertCount(2, Http::recorded());

@@ -391,6 +391,19 @@ class AiAnalyticsControllerTest extends TestCase
         $this->assertTrue($chatContext['kelompok_belum_dimonitoring']['truncated']);
     }
 
+    public function test_report_types_without_detail_rows_are_not_marked_truncated(): void
+    {
+        $analytics = app(AnalyticsService::class);
+        $sanitizer = app(DataSanitizer::class);
+
+        foreach (['area_desa', 'development'] as $type) {
+            $report = $analytics->reportData([], $type, $sanitizer);
+
+            $this->assertSame([], $report['records']);
+            $this->assertFalse($report['records_truncated']);
+        }
+    }
+
     public function test_insight_with_no_matching_database_rows_does_not_call_gemini(): void
     {
         Http::preventStrayRequests();
@@ -457,6 +470,6 @@ class AiAnalyticsControllerTest extends TestCase
                 ->assertJsonPath('insight', $response->json('insight'));
         }
 
-        $this->assertCount(9, Http::recorded());
+        $this->assertCount(12, Http::recorded());
     }
 }

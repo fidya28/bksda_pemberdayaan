@@ -12,6 +12,16 @@ use Illuminate\Support\Str;
 
 class GeminiService
 {
+    private const DEFAULT_MODEL = 'gemini-3.8-flash';
+
+    /**
+     * @var list<string>
+     */
+    private const DEFAULT_FALLBACK_MODELS = [
+        'gemini-3.6-flash',
+        'gemini-3.5-flash-lite',
+    ];
+
     /**
      * @param  list<array{role: string, parts: list<array{text: string}>}>  $contents
      */
@@ -22,20 +32,19 @@ class GeminiService
         bool $allowFallback = false,
     ): string {
         $apiKey = config('services.gemini.api_key');
-        $model = config('services.gemini.model');
-        $fallbackModel = config('services.gemini.fallback_model');
+        $models = $this->modelCandidates(
+            config('services.gemini.model'),
+            config('services.gemini.fallback_model'),
+        );
+        $model = $models[0];
+        $fallbackModels = $allowFallback ? array_slice($models, 1) : [];
+        $fallbackEnabled = $fallbackModels !== [];
         $baseUrl = config('services.gemini.base_url');
 
         if (! is_string($apiKey) || trim($apiKey) === '') {
             Log::error('Gemini API key is not configured.');
 
             throw new GeminiApiException('Gemini API key belum dikonfigurasi pada server.', 503);
-        }
-
-        if (! is_string($model) || trim($model) === '') {
-            Log::error('Gemini model is not configured.');
-
-            throw new GeminiApiException('Model Gemini belum dikonfigurasi pada server.', 503);
         }
 
         $baseUrl = is_string($baseUrl) ? trim($baseUrl) : $baseUrl;
@@ -56,9 +65,6 @@ class GeminiService
         }
 
         $apiKey = trim($apiKey);
-        $model = trim($model);
-        $fallbackModel = is_string($fallbackModel) ? trim($fallbackModel) : '';
-        $fallbackEnabled = $allowFallback && $fallbackModel !== '' && $fallbackModel !== $model;
         $connectTimeout = max(1, min(120, (int) config('services.gemini.connect_timeout', 5)));
         $timeout = max($connectTimeout, min(120, (int) config('services.gemini.timeout', 30)));
         $totalTimeout = min(
@@ -79,7 +85,10 @@ class GeminiService
 
         $deadline = hrtime(true) + ($totalTimeout * 1_000_000_000);
         $fallbackReserveSeconds = $fallbackEnabled && $totalTimeout > 1
-            ? min(30, max(1, (int) floor($totalTimeout / 3)))
+            ? min(
+                $totalTimeout - 1,
+                max(1, min((int) floor($totalTimeout / 2), count($fallbackModels) * $timeout)),
+            )
             : 0;
         $primaryDeadline = $deadline - ($fallbackReserveSeconds * 1_000_000_000);
 
@@ -105,7 +114,7 @@ class GeminiService
         } catch (GeminiApiException $exception) {
             $primaryHttpStatus = $exception->providerHttpStatus ?? $exception->statusCode;
 
-            if (! $fallbackEnabled || ! in_array($primaryHttpStatus, [404, 429, 500, 503], true)) {
+            if (! $fallbackEnabled || ! $this->canTryFallback($exception)) {
                 throw $exception;
             }
 
@@ -113,50 +122,75 @@ class GeminiService
                 throw $exception;
             }
 
-            Log::info('Trying the fallback Gemini model.', [
-                'primary_model' => $model,
-                'fallback_model' => $fallbackModel,
-                'primary_http_status' => $primaryHttpStatus,
-            ]);
+            $fallbackModelsToTry = $this->isModelNotFound($exception)
+                ? $fallbackModels
+                : array_slice($fallbackModels, 0, 1);
+            $fallbackException = null;
 
-            try {
-                return $this->requestTextForModel(
-                    $systemInstruction,
-                    $contents,
-                    $generationConfig,
-                    $apiKey,
-                    $baseUrl,
-                    $fallbackModel,
-                    $connectTimeout,
+            foreach ($fallbackModelsToTry as $index => $fallbackModel) {
+                $remainingNanoseconds = $deadline - hrtime(true);
+
+                if ($remainingNanoseconds <= 0) {
+                    break;
+                }
+
+                $remainingModels = count($fallbackModelsToTry) - $index;
+                $fallbackTimeout = min(
                     $timeout,
-                    1,
-                    $retryBaseDelay,
-                    $retryMaxDelay,
-                    $deadline,
+                    max(1, (int) floor($remainingNanoseconds / $remainingModels / 1_000_000_000)),
                 );
-            } catch (GeminiApiException $fallbackException) {
-                $fallbackHttpStatus = $fallbackException->providerHttpStatus ?? $fallbackException->statusCode;
 
-                if ($fallbackHttpStatus === 429) {
-                    throw new GeminiApiException(
-                        'Batas penggunaan Gemini tercapai pada model utama dan cadangan. Tunggu beberapa menit lalu coba kembali.',
-                        429,
-                        $fallbackException,
-                        429,
+                Log::info('Trying a fallback Gemini model.', [
+                    'primary_model' => $model,
+                    'fallback_model' => $fallbackModel,
+                    'primary_http_status' => $primaryHttpStatus,
+                ]);
+
+                try {
+                    return $this->requestTextForModel(
+                        $systemInstruction,
+                        $contents,
+                        $generationConfig,
+                        $apiKey,
+                        $baseUrl,
+                        $fallbackModel,
+                        $connectTimeout,
+                        $fallbackTimeout,
+                        1,
+                        $retryBaseDelay,
+                        $retryMaxDelay,
+                        $deadline,
                     );
-                }
+                } catch (GeminiApiException $fallbackAttemptException) {
+                    $fallbackException = $fallbackAttemptException;
 
-                if (in_array($fallbackHttpStatus, [500, 503], true)) {
-                    throw new GeminiApiException(
-                        'Model Gemini utama dan cadangan sedang tidak tersedia atau melewati batas waktu. Coba beberapa saat lagi.',
-                        503,
-                        $fallbackException,
-                        $fallbackHttpStatus,
-                    );
+                    if (! $this->canTryFallback($fallbackAttemptException)) {
+                        throw $fallbackAttemptException;
+                    }
                 }
-
-                throw $fallbackException;
             }
+
+            $fallbackHttpStatus = $fallbackException?->providerHttpStatus ?? $fallbackException?->statusCode;
+
+            if ($fallbackHttpStatus === 429) {
+                throw new GeminiApiException(
+                    'Batas penggunaan Gemini tercapai. Tunggu sebentar lalu coba kembali.',
+                    429,
+                    $fallbackException,
+                    429,
+                );
+            }
+
+            if (in_array($fallbackHttpStatus, [500, 503], true)) {
+                throw new GeminiApiException(
+                    'Model Gemini utama dan cadangan sedang tidak tersedia atau melewati batas waktu. Coba beberapa saat lagi.',
+                    503,
+                    $fallbackException,
+                    $fallbackHttpStatus,
+                );
+            }
+
+            throw $fallbackException ?? $exception;
         }
     }
 
@@ -307,9 +341,9 @@ class GeminiService
      * @param  list<array{role: string, parts: list<array{text: string}>}>  $contents
      * @return array<string, mixed>
      */
-    public function generateJson(string $systemInstruction, array $contents): array
+    public function generateJson(string $systemInstruction, array $contents, bool $allowFallback = false): array
     {
-        $text = $this->generateText($systemInstruction, $contents, structured: true);
+        $text = $this->generateText($systemInstruction, $contents, structured: true, allowFallback: $allowFallback);
         $decoded = json_decode($text, true);
 
         if (! is_array($decoded) || json_last_error() !== JSON_ERROR_NONE) {
@@ -324,6 +358,34 @@ class GeminiService
         }
 
         return $decoded;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function modelCandidates(mixed $primaryModel, mixed $fallbackModel): array
+    {
+        $primaryModel = is_string($primaryModel) ? trim($primaryModel) : '';
+        $fallbackModel = is_string($fallbackModel) ? trim($fallbackModel) : '';
+
+        return array_values(array_unique(array_filter([
+            $primaryModel !== '' ? $primaryModel : self::DEFAULT_MODEL,
+            $fallbackModel,
+            self::DEFAULT_MODEL,
+            ...self::DEFAULT_FALLBACK_MODELS,
+        ], fn (string $model): bool => $model !== '')));
+    }
+
+    private function canTryFallback(GeminiApiException $exception): bool
+    {
+        $status = $exception->providerHttpStatus ?? $exception->statusCode;
+
+        return $this->isModelNotFound($exception) || in_array($status, [404, 429, 500, 503], true);
+    }
+
+    private function isModelNotFound(GeminiApiException $exception): bool
+    {
+        return $exception->providerHttpStatus === 404 || $exception->providerStatus === 'NOT_FOUND';
     }
 
     private function pauseBeforeRetry(int $attempt, int $baseDelay, int $maxDelay, int $deadline): bool
@@ -355,13 +417,14 @@ class GeminiService
     {
         $providerMessage = data_get($response->json(), 'error.message');
         $providerCode = data_get($response->json(), 'error.code');
+        $providerStatus = $this->providerStatus($response);
         $status = $response->status();
 
         Log::error('Gemini API rejected the request.', [
             'model' => $model,
             'http_status' => $status,
             'provider_code' => is_numeric($providerCode) ? (int) $providerCode : null,
-            'provider_status' => $this->providerStatus($response),
+            'provider_status' => $providerStatus,
             'provider_message_summary' => $this->providerMessageSummary($response),
             'error_summary' => match ($status) {
                 400 => 'Gemini rejected the request as invalid.',
@@ -374,28 +437,35 @@ class GeminiService
             },
         ]);
 
-        $message = match ($status) {
-            400 => is_string($providerMessage)
-                && Str::contains(Str::lower($providerMessage), ['api key not valid', 'invalid api key', 'api key is invalid'])
-                    ? 'API key Gemini ditolak. Periksa nilai GEMINI_API_KEY pada konfigurasi server.'
-                    : 'Gemini menolak format permintaan. Periksa model dan konfigurasi Gemini.',
-            401 => 'API key Gemini tidak valid atau tidak diterima. Periksa konfigurasi server.',
-            403 => 'Akses ke Gemini ditolak. Periksa izin API key dan akses layanan Gemini.',
-            404 => 'Model Gemini tidak ditemukan. Periksa konfigurasi GEMINI_MODEL dan GEMINI_FALLBACK_MODEL pada server.',
-            429 => 'Batas penggunaan Gemini tercapai. Tunggu sebentar lalu coba kembali.',
-            500 => 'Layanan Gemini mengalami gangguan sementara. Silakan coba kembali.',
-            503 => 'Gemini sedang padat atau sementara tidak tersedia. Coba kembali beberapa saat lagi.',
-            default => $status >= 500
-                ? 'Layanan Gemini sedang mengalami gangguan. Silakan coba kembali.'
-                : 'Gemini gagal memproses permintaan. Periksa konfigurasi lalu coba kembali.',
-        };
+        $message = $providerStatus === 'NOT_FOUND'
+            ? 'Model Gemini tidak ditemukan. Periksa konfigurasi GEMINI_MODEL dan GEMINI_FALLBACK_MODEL pada server.'
+            : match ($status) {
+                400 => is_string($providerMessage)
+                    && Str::contains(Str::lower($providerMessage), ['api key not valid', 'invalid api key', 'api key is invalid'])
+                        ? 'API key Gemini ditolak. Periksa nilai GEMINI_API_KEY pada konfigurasi server.'
+                        : 'Gemini menolak format permintaan. Periksa model dan konfigurasi Gemini.',
+                401 => 'API key Gemini tidak valid atau tidak diterima. Periksa konfigurasi server.',
+                403 => 'Akses ke Gemini ditolak. Periksa izin API key dan akses layanan Gemini.',
+                404 => 'Model Gemini tidak ditemukan. Periksa konfigurasi GEMINI_MODEL dan GEMINI_FALLBACK_MODEL pada server.',
+                429 => 'Batas penggunaan Gemini tercapai. Tunggu sebentar lalu coba kembali.',
+                500 => 'Layanan Gemini mengalami gangguan sementara. Silakan coba kembali.',
+                503 => 'Gemini sedang padat atau sementara tidak tersedia. Coba kembali beberapa saat lagi.',
+                default => $status >= 500
+                    ? 'Layanan Gemini sedang mengalami gangguan. Silakan coba kembali.'
+                    : 'Gemini gagal memproses permintaan. Periksa konfigurasi lalu coba kembali.',
+            };
         $applicationStatus = match ($status) {
             429 => 429,
             500, 503 => 503,
             default => 502,
         };
 
-        throw new GeminiApiException($message, $applicationStatus, providerHttpStatus: $status);
+        throw new GeminiApiException(
+            $message,
+            $applicationStatus,
+            providerHttpStatus: $status,
+            providerStatus: $providerStatus,
+        );
     }
 
     private function providerMessageSummary(Response $response): ?string
